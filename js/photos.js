@@ -1,4 +1,4 @@
-// Photos des repas pris dehors : réduites puis rangées dans IndexedDB, sur le téléphone uniquement.
+// Photos des repas : réduites puis rangées dans IndexedDB, sur le téléphone uniquement.
 const DB = 'mon-assiette-photos';
 const STORE = 'photos';
 const MAX = 1280;
@@ -54,4 +54,27 @@ export async function photoURL(id) {
   const u = URL.createObjectURL(blob);
   urls.set(id, u);
   return u;
+}
+
+// Efface toutes les photos (passage à la nouvelle version de l'appli).
+export function clearAll() {
+  return new Promise(resolve => {
+    try {
+      const req = indexedDB.deleteDatabase(DB);
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    } catch (e) { resolve(); }
+  });
+}
+
+// Efface les photos qui ne sont plus utilisées par aucun repas.
+export async function purgeUnused(inUse) {
+  try {
+    const db = await open();
+    const keys = await new Promise((resolve, reject) => {
+      const r = db.transaction(STORE, 'readonly').objectStore(STORE).getAllKeys();
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    for (const k of keys) if (!inUse.has(k)) await deletePhoto(k);
+  } catch (e) { /* rien à nettoyer */ }
 }

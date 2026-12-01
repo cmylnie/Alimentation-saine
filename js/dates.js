@@ -37,3 +37,12 @@ export function labelWeek(monday) {
   const ma = MOIS_COURT[Number(monday.slice(5, 7)) - 1], mb = MOIS_COURT[Number(end.slice(5, 7)) - 1];
   return ma === mb ? `du ${a} au ${b} ${mb}` : `du ${a} ${ma} au ${b} ${mb}`;
 }
+
+export const diffDays = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
+export const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+export const labelDayLong = s => `${JOURS[wdIndex(s)]} ${Number(s.slice(8))} ${MOIS[Number(s.slice(5, 7)) - 1]}`;
+export const labelShortDate = s => `${Number(s.slice(8))}/${s.slice(5, 7)}`;
+
+// Heure locale "HH:MM".
+export const timeOf = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export const dateTimeOf = d => ({ date: iso(d), time: timeOf(d) });

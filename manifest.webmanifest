@@ -1,7 +1,7 @@
 {
   "name": "Mon Assiette",
   "short_name": "Assiette",
-  "description": "Menus de la semaine, recettes, calories et liste de courses.",
+  "description": "Journal de repas, menus, batch cooking et compte rendu pour la nutritionniste.",
   "lang": "fr",
   "id": "./?app=mon-assiette",
   "start_url": "./",

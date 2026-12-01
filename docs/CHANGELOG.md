@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 2.0.0 — 1er décembre 2026
+
+Refonte complète autour du plan de la nutritionniste (on repart de zéro).
+- Journal : photo ou note par repas (heure et repas devinés), ressenti 😊 😐 😣 et note libre, eau par
+  contenant (verre cantine 12 cl, petite gourde 25 cl, gourde 75 cl, verre 20 cl, réglables), suivi d'un
+  traitement (prise du jour, jours pris sur la période), rappels doux si un repas s'écarte du plan.
+- Menus conformes au plan, au jour le jour ou en batch du dimanche ; jours de cantine.
+- Batch : séance du dimanche dans l'ordre, conservation et congélation, jour par jour, courses.
+- Repères : plan résumé, restaurants, farines par IG, recettes de la nutritionniste.
+- Compte rendu A4 paysage, une semaine par page, à imprimer ou enregistrer en PDF.
+- Plus de calories. Temps de cuisson décrits par l'aspect attendu (lentilles corail corrigées).
+
 ## 1.3.1 — 7 octobre 2026
 
 - Bouton + de chaque repas : une case pour écrire directement un dessert, un en-cas ou un plat sans

@@ -1,84 +1,63 @@
-// Calculs purs : nutrition, quantités, semaine, liste de courses, suggestions. Aucun accès au DOM.
+// Calculs purs : recettes, menus de la semaine, séance du dimanche, courses, journal, eau, traitements.
+// Aucun accès au DOM.
 import { INGREDIENTS, UNITS, AISLES } from './data/ingredients.js';
-import { RECIPES } from './data/recipes.js';
-import { DISHES, SIZES } from './data/dishes.js';
-import { DISH_RULES, UNKNOWN_DISH, INGREDIENT_GUESS, UNKNOWN_INGREDIENT, DEFAULT_GRAMS } from './data/estimates.js';
-import { weekDays } from './dates.js';
+import { COMPONENTS, PHASES } from './data/components.js';
+import { RECIPES, PROTEINS } from './data/recipes.js';
+import { CHECKS, ANIMAL_RE, TOFU_RE, VEG_RE } from './data/guide.js';
+import { weekDays, addDays, diffDays, mondayOf } from './dates.js';
 
 export const SLOTS = [
-  { id: 'petitdej', name: 'Petit-déjeuner', short: 'Petit-déj', types: ['petitdej'] },
-  { id: 'dejeuner', name: 'Déjeuner', short: 'Déjeuner', types: ['repas'] },
-  { id: 'gouter', name: 'Goûter', short: 'Goûter', types: ['gouter'] },
-  { id: 'diner', name: 'Dîner', short: 'Dîner', types: ['repas'] },
+  { id: 'petitdej', name: 'Petit-déjeuner', short: 'Petit-déj', icon: '☀️' },
+  { id: 'dejeuner', name: 'Déjeuner', short: 'Déjeuner', icon: '🍽️' },
+  { id: 'collation', name: 'Collation', short: 'Collation', icon: '🍎' },
+  { id: 'diner', name: 'Dîner', short: 'Dîner', icon: '🌙' },
 ];
+export const MEAL_SLOTS = ['dejeuner', 'diner'];
+export const slotName = id => (SLOTS.find(s => s.id === id) || {}).name || id;
 
-export const TYPES = [
-  { id: 'petitdej', name: 'Petits-déjeuners', one: 'Petit-déjeuner' },
-  { id: 'repas', name: 'Repas', one: 'Repas' },
-  { id: 'gouter', name: 'Goûters', one: 'Goûter' },
-  { id: 'accomp', name: 'Accompagnements, desserts', one: 'Accompagnement' },
+export const MOODS = [
+  { v: 3, icon: '😊', name: 'Bien' },
+  { v: 2, icon: '😐', name: 'Moyen' },
+  { v: 1, icon: '😣', name: 'Pas bien' },
 ];
-
-export const FAMILIES = [
-  { id: 'oeufs', name: 'Œufs', icon: '🥚' },
-  { id: 'tofu', name: 'Tofu, tempeh, soja', icon: '🌱' },
-  { id: 'legumineuses', name: 'Légumineuses', icon: '🫘' },
-  { id: 'poisson', name: 'Poisson', icon: '🐟' },
-  { id: 'laitier', name: 'Fromage, laitages', icon: '🧀' },
+export const FEELINGS = [
+  { id: 'rassasiee', name: 'Rassasiée' },
+  { id: 'faim', name: 'Encore faim' },
+  { id: 'pasfini', name: 'Pas fini' },
+  { id: 'digestion', name: 'Digestion difficile' },
 ];
+export const feelName = id => (FEELINGS.find(f => f.id === id) || {}).name || id;
 
-/* ---------------- Catalogues (base + ce que l'utilisatrice a ajouté) ---------------- */
+/* ---------------- Catalogues ---------------- */
 
-const baseIng = new Map(INGREDIENTS.map(i => [i.id, i]));
-const baseRec = new Map(RECIPES.map(r => [r.id, r]));
+const ING = new Map(INGREDIENTS.map(i => [i.id, i]));
+const COMP = new Map(COMPONENTS.map(c => [c.id, c]));
+const REC = new Map(RECIPES.map(r => [r.id, r]));
+export const ingredient = id => ING.get(id) || null;
+export const component = id => COMP.get(id) || null;
+export const recipe = id => REC.get(id) || null;
+export const recipesOf = type => RECIPES.filter(r => r.type === type);
+export { PROTEINS, PHASES, RECIPES, COMPONENTS };
 
-export function ingredient(state, id) {
-  return baseIng.get(id) || (state.customIngredients || []).find(i => i.id === id) || null;
-}
-export const allIngredients = state => [...INGREDIENTS, ...(state.customIngredients || [])];
-
-export function recipe(state, id) {
-  return (state.customRecipes || []).find(r => r.id === id) || baseRec.get(id) || null;
-}
-export const allRecipes = state => [...RECIPES, ...(state.customRecipes || [])];
-
-/* ---------------- Nutrition ---------------- */
-
-const grams = (ing, qty) => qty * (ing.w || 1);
-
-// Valeurs pour une portion de la recette.
-export function nutrition(state, r) {
-  const t = { kcal: 0, p: 0, c: 0, f: 0 };
-  for (const [id, qty] of r.ing) {
-    const ing = ingredient(state, id);
-    if (!ing) continue;
-    const k = grams(ing, qty) / 100;
-    t.kcal += k * ing.kcal; t.p += k * ing.p; t.c += k * ing.c; t.f += k * ing.f;
+// Tous les ingrédients d'une recette (préparations comprises), pour n portions.
+export function recipeIngredients(r, portions = 1) {
+  const out = new Map();
+  const add = (id, q) => out.set(id, (out.get(id) || 0) + q);
+  for (const [cid, f] of r.comps) {
+    const c = component(cid);
+    if (c) for (const [id, q] of c.ing) add(id, q * f * portions);
   }
-  const n = r.servings || 1;
-  return { kcal: Math.round(t.kcal / n), p: Math.round(t.p / n), c: Math.round(t.c / n), f: Math.round(t.f / n) };
+  for (const [id, q] of r.fresh) add(id, q * portions);
+  return [...out];
 }
 
-// Famille de la protéine principale (celle qui apporte le plus de protéines), pour varier les menus.
-export function mainFamily(state, r) {
-  const by = {};
-  for (const [id, qty] of r.ing) {
-    const ing = ingredient(state, id);
-    if (!ing || !ing.fam) continue;
-    by[ing.fam] = (by[ing.fam] || 0) + grams(ing, qty) * ing.p / 100;
-  }
-  let best = null;
-  for (const [fam, v] of Object.entries(by)) if (!best || v > by[best]) best = fam;
-  return best;
-}
+// Une recette avec du fromage intermédiaire ne se mange pas le soir.
+export const lunchOnly = r => recipeIngredients(r).some(([id]) => (ingredient(id) || {}).cheese);
+export const isAnimal = r => !!(r && PROTEINS[r.protein] && PROTEINS[r.protein].animal);
 
-// Ingrédients pour n portions.
-export const scaled = (r, portions) => r.ing.map(([id, qty]) => [id, qty * portions / (r.servings || 1)]);
-
-/* ---------------- Affichage des quantités ---------------- */
+/* ---------------- Quantités lisibles ---------------- */
 
 const FRACTIONS = [[0, ''], [0.25, '¼'], [1 / 3, '⅓'], [0.5, '½'], [2 / 3, '⅔'], [0.75, '¾'], [1, '']];
-
 export function fraction(x) {
   if (x <= 0) return '0';
   let whole = Math.floor(x);
@@ -86,151 +65,202 @@ export function fraction(x) {
   let best = FRACTIONS[0];
   for (const f of FRACTIONS) if (Math.abs(rest - f[0]) < Math.abs(rest - best[0])) best = f;
   if (best[0] === 1) { whole += 1; best = FRACTIONS[0]; }
-  if (whole === 0 && !best[1]) return '¼';           // une très petite quantité reste visible
+  if (whole === 0 && !best[1]) return '¼';
   return whole ? `${whole}${best[1] ? ' ' + best[1] : ''}` : best[1];
 }
+const roundG = q => (q < 10 ? Math.max(1, Math.round(q)) : q < 100 ? Math.round(q / 5) * 5 : Math.round(q / 10) * 10);
 
-const roundGrams = q => (q < 10 ? Math.max(1, Math.round(q)) : q < 100 ? Math.round(q / 5) * 5 : Math.round(q / 10) * 10);
-
-// { qty: '150 g', name: 'Tofu ferme', hint: '≈ 150 g cuit' }
-export function formatLine(ing, qty) {
-  const u = UNITS[ing.unit] || UNITS.g;
-  let q, name = ing.name;
-  if (ing.unit === 'g' || ing.unit === 'ml') {
-    q = `${roundGrams(qty)} ${u.label}`;
-  } else {
-    const fr = fraction(qty);
-    const many = qty > 1.01;
-    if (ing.unit === 'pc') { q = fr; if (many && ing.pl) name = ing.pl; }
-    else q = `${fr} ${many && u.plural ? u.plural : u.label}`;
-  }
-  const hint = ing.cooked ? `≈ ${roundGrams(qty * ing.cooked)} g cuit` : '';
-  return { qty: q, name, hint };
+// { qty: '150 g', name: 'Quinoa' }
+export function formatLine(id, qty) {
+  const ing = ingredient(id);
+  if (!ing) return { qty: '', name: id };
+  const u = UNITS[ing.unit];
+  if (ing.unit === 'g' || ing.unit === 'ml') return { qty: `${roundG(qty)} ${u.label}`, name: ing.name };
+  const many = qty > 1.01;
+  if (ing.unit === 'pc') return { qty: fraction(qty), name: many && ing.pl ? ing.pl : ing.name };
+  return { qty: `${fraction(qty)} ${many && u.plural ? u.plural : u.label}`, name: ing.name };
 }
 
-/* ---------------- Semaine ---------------- */
+/* ---------------- Semaine : menus ---------------- */
 
-export const entriesOf = (state, date, slot) => state.plan.filter(e => e.date === date && (!slot || e.slot === slot));
-export const weekEntries = (state, monday) => {
-  const days = new Set(weekDays(monday));
-  return state.plan.filter(e => days.has(e.date));
+export const weekOf = (state, monday) => state.weeks[monday] || { mode: 'jour', meals: {}, extras: {} };
+export const mealKey = (date, slot) => `${date}|${slot}`;
+export const mealAt = (state, date, slot) => {
+  const w = state.weeks[mondayKey(date)];
+  return (w && w.meals[mealKey(date, slot)]) || null;
 };
+const mondayKey = d => mondayOf(d);
 
-/* ---------------- Repas pris dehors (cantine, restaurant) ---------------- */
-
-// Un repas dehors : { ext: { place: 'cantine' | 'resto', photos: [id], items: [{ id, label, emoji, kcal, p, photo? }], estimate? } }
-// La photo sert d'aide-mémoire : les plats sont indiqués plus tard. En attendant, une estimation est
-// comptée (650 kcal à la cantine, 900 au restaurant).
-export const PLACES = {
-  cantine: { name: 'Cantine', emoji: '🏢', estimate: 650 },
-  resto: { name: 'Restaurant', emoji: '🍴', estimate: 900 },
-  perso: { name: 'Écrit à la main', emoji: '✏️', estimate: 0 },   // dessert, en-cas… écrits librement
-};
-
-export const dish = id => DISHES.find(d => d.id === id) || null;
-
-export function dishItem(dishId, sizeId = 'normale') {
-  const d = dish(dishId);
-  const sz = SIZES.find(x => x.id === sizeId) || SIZES[1];
-  return { dishId, size: sz.id, label: d.name + (sz.k !== 1 ? ` (${sz.name.toLowerCase()} portion)` : ''), emoji: d.emoji, kcal: Math.round(d.kcal * sz.k), p: Math.round(d.p * sz.k) };
-}
-
-// Repas photographié mais pas encore renseigné.
-export const extToFill = e => !!(e.ext && e.ext.place !== 'perso' && !e.ext.items.length);
-
-export function extNutrition(e) {
-  const items = (e.ext && e.ext.items) || [];
-  if (!items.length) {
-    const est = e.ext.estimate ?? (PLACES[e.ext.place] || {}).estimate ?? 0;
-    return { kcal: est, p: 0, c: 0, f: 0, estimated: est > 0 };
+// Recettes de tofu prévues ou notées dans les `days` jours avant `date` (exclu).
+export function tofuRecently(state, date, days = 14) {
+  const from = addDays(date, -days);
+  for (const w of Object.values(state.weeks)) {
+    for (const [k, m] of Object.entries(w.meals || {})) {
+      const d = k.slice(0, 10);
+      if (d >= from && d < date && m.recipeId && (recipe(m.recipeId) || {}).protein === 'tofu') return true;
+    }
   }
-  return { kcal: items.reduce((s, i) => s + (i.kcal || 0), 0), p: items.reduce((s, i) => s + (i.p || 0), 0), c: 0, f: 0, estimated: false };
+  const re = new RegExp(`\\b(?:${TOFU_RE})\\b`);
+  return state.journal.some(e => e.date >= from && e.date < date && re.test(norm(e.text)));
 }
 
-// Ce que je mange, moi : une portion par repas prévu (les autres personnes à table ne comptent pas).
-export function entryNutrition(state, e) {
-  if (e.ext) return extNutrition(e);
-  const r = recipe(state, e.recipeId);
-  return r ? nutrition(state, r) : { kcal: 0, p: 0, c: 0, f: 0 };
+// Remplit les déjeuners et dîners vides de la semaine.
+// Règles : une protéine animale par jour (alternée midi/soir), l'autre repas céréale + légumineuse ;
+// fromage seulement le midi ; tofu au plus une fois en 14 jours ; pas deux fois la même recette ;
+// favoris plus souvent ; en mode batch, on privilégie les recettes qui partagent des préparations.
+export function suggestWeek(state, monday, { cantine = [], batch = false } = {}, rng = Math.random) {
+  const week = weekOf(state, monday);
+  const meals = { ...week.meals };
+  const used = new Set(Object.values(meals).map(m => m.recipeId).filter(Boolean));
+  const compsUsed = new Map();
+  const noteComps = r => r.comps.forEach(([c]) => compsUsed.set(c, (compsUsed.get(c) || 0) + 1));
+  for (const m of Object.values(meals)) if (m.recipeId && recipe(m.recipeId)) noteComps(recipe(m.recipeId));
+  let tofuDone = false;
+  const pool = RECIPES.filter(r => r.type === 'assiette' && !state.hidden.includes(r.id));
+
+  weekDays(monday).forEach((date, i) => {
+    if (cantine.includes(i) && !meals[mealKey(date, 'dejeuner')]) meals[mealKey(date, 'dejeuner')] = { cantine: true };
+    const lunch = meals[mealKey(date, 'dejeuner')], dinner = meals[mealKey(date, 'diner')];
+    const animalOf = m => (m && m.recipeId ? isAnimal(recipe(m.recipeId)) : null);
+    // Où mettre la protéine animale ce jour-là ?
+    let animalSlot;
+    if (animalOf(lunch) === true || animalOf(dinner) === true) animalSlot = null;     // déjà fait
+    else if (lunch && lunch.cantine) animalSlot = null;                                 // la cantine s'en charge
+    else if (lunch && !dinner) animalSlot = 'diner';
+    else if (dinner && !lunch) animalSlot = 'dejeuner';
+    else animalSlot = i % 2 === 0 ? 'dejeuner' : 'diner';
+
+    for (const slot of MEAL_SLOTS) {
+      const k = mealKey(date, slot);
+      if (meals[k]) continue;
+      const wantAnimal = slot === animalSlot;
+      let cands = pool.filter(r => isAnimal(r) === wantAnimal && (slot === 'dejeuner' || !lunchOnly(r)));
+      const allowTofu = !wantAnimal && !tofuDone && !tofuRecently(state, date);
+      cands = cands.filter(r => r.protein !== 'tofu' || allowTofu);
+      const fresh = cands.filter(r => !used.has(r.id));
+      if (fresh.length) cands = fresh;
+      if (!cands.length) continue;
+      const weight = r => {
+        let w = state.favorites.includes(r.id) ? 2 : 1;
+        if (r.protein === 'tofu') w *= 0.4;
+        if (batch) w *= 1 + r.comps.reduce((s, [c]) => s + (compsUsed.has(c) ? 1 : 0), 0) * 1.5;
+        return w;
+      };
+      const ws = cands.map(weight);
+      let x = rng() * ws.reduce((a, b) => a + b, 0);
+      let pick = cands[cands.length - 1];
+      for (let j = 0; j < cands.length; j++) { x -= ws[j]; if (x < 0) { pick = cands[j]; break; } }
+      meals[k] = { recipeId: pick.id };
+      used.add(pick.id);
+      noteComps(pick);
+      if (pick.protein === 'tofu') tofuDone = true;
+    }
+  });
+  return meals;
 }
 
-export function dayTotals(state, date) {
-  const t = { kcal: 0, p: 0, c: 0, f: 0, doneKcal: 0, count: 0 };
-  for (const e of entriesOf(state, date)) {
-    const n = entryNutrition(state, e);
-    t.kcal += n.kcal; t.p += n.p; t.c += n.c; t.f += n.f; t.count++;
-    if (e.done) t.doneKcal += n.kcal;
+// Rappels sur les menus prévus d'une journée (pour l'onglet Menus).
+export function planDayWarnings(state, date) {
+  const l = mealAt(state, date, 'dejeuner'), d = mealAt(state, date, 'diner');
+  const rl = l && l.recipeId && recipe(l.recipeId), rd = d && d.recipeId && recipe(d.recipeId);
+  const out = [];
+  if (isAnimal(rl) && isAnimal(rd)) out.push('Deux protéines animales ce jour-là : une seule par jour.');
+  if (rd && lunchOnly(rd)) out.push('Fromage au dîner : à garder pour le midi.');
+  return out;
+}
+
+/* ---------------- Séance du dimanche (batch) et jour J ---------------- */
+
+const portionsOf = (state, f) => f * Math.max(1, state.settings.people || 1);
+
+// Pour chaque repas prévu : préparations faites le dimanche (frigo ou congélateur) ou le jour même.
+export function weekPrep(state, monday) {
+  const week = weekOf(state, monday);
+  const session = addDays(monday, -1);
+  const batch = week.mode === 'batch';
+  const items = new Map();     // préparations de la séance
+  const days = [];
+  for (const date of weekDays(monday)) {
+    for (const slot of MEAL_SLOTS) {
+      const m = week.meals[mealKey(date, slot)];
+      if (!m) continue;
+      if (m.cantine) { days.push({ date, slot, cantine: true }); continue; }
+      const r = recipe(m.recipeId);
+      if (!r) continue;
+      const today = [], ready = [];
+      for (const [cid, f] of r.comps) {
+        const c = component(cid);
+        if (!c) continue;
+        const age = diffDays(session, date);
+        let where = 'jour';
+        if (batch && !c.fresh) where = age <= c.keeps ? 'frigo' : c.freeze ? 'congel' : 'jour';
+        if (where === 'jour') { today.push({ comp: c, portions: portionsOf(state, f) }); continue; }
+        ready.push({ comp: c, where });
+        const it = items.get(cid) || { comp: c, portions: 0, uses: [], congel: false };
+        it.portions += portionsOf(state, f);
+        it.uses.push({ date, slot, where });
+        if (where === 'congel') it.congel = true;
+        items.set(cid, it);
+      }
+      days.push({ date, slot, recipe: r, today, ready });
+    }
   }
-  return t;
-}
-
-export const toFill = (state, monday) => weekEntries(state, monday).filter(extToFill)
-  .sort((a, b) => a.date.localeCompare(b.date) || SLOTS.findIndex(s => s.id === a.slot) - SLOTS.findIndex(s => s.id === b.slot));
-
-export function weekSummary(state, monday) {
-  const days = weekDays(monday).map(d => ({ date: d, ...dayTotals(state, d) }));
-  const planned = days.filter(d => d.count);
-  const avg = planned.length ? Math.round(planned.reduce((s, d) => s + d.kcal, 0) / planned.length) : 0;
-  const fams = {};
-  for (const e of weekEntries(state, monday)) {
-    const r = recipe(state, e.recipeId);
-    if (!r || r.type !== 'repas') continue;
-    const f = mainFamily(state, r);
-    if (f) fams[f] = (fams[f] || 0) + 1;
+  // Extras de la séance (cake, houmous, œufs durs… pour les petits-déjeuners et collations).
+  if (batch) {
+    for (const [cid, n] of Object.entries(week.extras || {})) {
+      const c = component(cid);
+      if (!c || !(n > 0)) continue;
+      const it = items.get(cid) || { comp: c, portions: 0, uses: [], congel: false };
+      it.portions += n;
+      it.extra = (it.extra || 0) + n;
+      items.set(cid, it);
+    }
   }
-  return { days, avg, fams };
+  const phases = PHASES.map(p => ({ ...p, items: [...items.values()].filter(it => it.comp.phase === p.id) })).filter(p => p.items.length);
+  return { session, batch, phases, days, count: items.size };
 }
 
-// Portions cuisinées qui restent pour un autre repas.
-export function leftoverLeft(state, e) {
-  if (e.leftoverOf || e.ext) return 0;
-  const used = state.plan.filter(x => x.leftoverOf === e.id).reduce((s, x) => s + (x.table || 1), 0);
-  return Math.max(0, (e.portions || 1) - (e.table || 1) - used);
-}
+export const scaledComp = (c, portions) => c.ing.map(([id, q]) => [id, q * portions]);
 
 /* ---------------- Liste de courses ---------------- */
 
 function buyLabel(ing, qty) {
-  if (ing.pack) {
-    const n = Math.ceil(qty / ing.pack.size - 0.05);
-    return `${Math.max(1, n)} × ${ing.pack.label}`;
-  }
-  if (ing.unit === 'pc') {
-    const n = Math.ceil(qty - 0.01);
-    return `${n}${ing.unit === 'pc' ? '' : ''}`;
-  }
+  if (ing.pack) return `${Math.max(1, Math.ceil(qty / ing.pack.size - 0.05))} × ${ing.pack.label}`;
+  if (ing.unit === 'pc') return String(Math.ceil(qty - 0.01));
   if (ing.unit === 'g' || ing.unit === 'ml') {
     const step = qty < 100 ? 10 : qty < 1000 ? 50 : 100;
     const v = Math.ceil(qty / step) * step;
     return v >= 1000 ? `${String(v / 1000).replace('.', ',')} ${ing.unit === 'g' ? 'kg' : 'l'}` : `${v} ${ing.unit}`;
   }
-  if (ing.unit === 'botte' || ing.unit === 'tranche') {
-    const n = Math.ceil(qty - 0.01);
-    const u = UNITS[ing.unit];
+  if (ing.unit === 'botte' || ing.unit === 'sachet' || ing.unit === 'tranche') {
+    const n = Math.ceil(qty - 0.01), u = UNITS[ing.unit];
     return `${n} ${n > 1 ? u.plural : u.label}`;
   }
-  return formatLine(ing, qty).qty;
+  return formatLine(ing.id, qty).qty;
 }
 
 export function shoppingList(state, monday) {
-  const totals = new Map();
-  const uses = new Map();
-  for (const e of weekEntries(state, monday)) {
-    if (e.leftoverOf || e.ext) continue;
-    const r = recipe(state, e.recipeId);
+  const week = weekOf(state, monday);
+  const totals = new Map(), uses = new Map();
+  const add = (id, q, why) => {
+    totals.set(id, (totals.get(id) || 0) + q);
+    if (!uses.has(id)) uses.set(id, new Set());
+    uses.get(id).add(why);
+  };
+  for (const [k, m] of Object.entries(week.meals)) {
+    const r = m.recipeId && recipe(m.recipeId);
     if (!r) continue;
-    for (const [id, qty] of scaled(r, e.portions || 1)) {
-      totals.set(id, (totals.get(id) || 0) + qty);
-      if (!uses.has(id)) uses.set(id, new Set());
-      uses.get(id).add(r.name);
-    }
+    for (const [id, q] of recipeIngredients(r, Math.max(1, state.settings.people || 1))) add(id, q, r.name);
+  }
+  for (const [cid, n] of Object.entries(week.extras || {})) {
+    const c = component(cid);
+    if (c && n > 0) for (const [id, q] of scaledComp(c, n)) add(id, q, c.name);
   }
   const items = [];
   for (const [id, qty] of totals) {
-    const ing = ingredient(state, id);
+    const ing = ingredient(id);
     if (!ing) continue;
-    let name = ing.name;
-    if (ing.unit === 'pc' && Math.ceil(qty - 0.01) > 1 && ing.pl) name = ing.pl;
+    const name = ing.unit === 'pc' && Math.ceil(qty - 0.01) > 1 && ing.pl ? ing.pl : ing.name;
     items.push({ id, name, aisle: ing.pantry ? 'placard' : ing.aisle, qty, buy: buyLabel(ing, qty), used: [...uses.get(id)] });
   }
   const order = [...AISLES.map(a => a.id), 'placard'];
@@ -244,280 +274,95 @@ export function shoppingList(state, monday) {
   return groups;
 }
 
-/* ---------------- Recherche ---------------- */
+/* ---------------- Journal ---------------- */
 
-export const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae');
+export const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/[’']/g, "'");
 
-export function filterRecipes(state, { q = '', type = '', fam = '', quick = false, fav = false, hidden = false } = {}) {
-  const words = norm(q).split(/\s+/).filter(Boolean);
-  return allRecipes(state).filter(r => {
-    if (!hidden && state.hidden.includes(r.id)) return false;
-    if (hidden && !state.hidden.includes(r.id)) return false;
-    if (type && r.type !== type) return false;
-    if (fav && !state.favorites.includes(r.id)) return false;
-    if (quick && !(r.time <= 15)) return false;
-    if (fam && mainFamily(state, r) !== fam) return false;
-    if (words.length) {
-      const hay = norm(r.name + ' ' + r.ing.map(([id]) => (ingredient(state, id) || {}).name).join(' '));
-      if (!words.every(w => hay.includes(w))) return false;
-    }
-    return true;
-  });
+// Repas deviné d'après l'heure.
+export function slotFromTime(time) {
+  if (time < '10:30') return 'petitdej';
+  if (time < '15:00') return 'dejeuner';
+  if (time < '18:30') return 'collation';
+  return 'diner';
 }
 
-/* ---------------- Suggestion de semaine ---------------- */
+const slotOrder = id => SLOTS.findIndex(s => s.id === id);
+export const dayEntries = (state, date) => state.journal
+  .filter(e => e.date === date)
+  .sort((a, b) => (a.time || '').localeCompare(b.time || '') || slotOrder(a.slot) - slotOrder(b.slot));
 
-// Remplit les cases vides de la semaine. Règles : pas deux fois la même recette dans la semaine (tant
-// que c'est possible), pas la même famille de protéine que le repas précédent, favoris plus souvent.
-// Avec batch : le dîner est cuisiné en double, le reste sert au déjeuner du lendemain.
-// Avec target : une journée trop légère est complétée (fruit, laitage, pain), comme dans le livre.
-const SIDE_FRUITS = ['pomme', 'kiwis', 'poire', 'orange', 'compote', 'banane', 'fraises'];
-const SIDE_DAIRY = ['yaourt-nature', 'fromage-blanc-nature', 'petits-suisses'];
+const CHECK_RE = CHECKS.map(c => ({ ...c, rx: new RegExp(`\\b(?:${c.re})`) }));
+const has = (re, t) => new RegExp(`\\b(?:${re})\\b`).test(t);
 
-export function suggestWeek(state, monday, { slots = ['petitdej', 'dejeuner', 'gouter', 'diner'], batch = false, table = 1, target = 0, cantine = [] } = {}, rng = Math.random, newId = defaultId) {
-  const added = [];
-  const plan = () => [...state.plan, ...added];
-  const used = new Set(weekEntries(state, monday).map(e => e.recipeId));
-  const recent = [];
-  let pendingLeftover = null;
-  weekDays(monday).forEach((date, dayIndex) => {
-    const before = added.length;
-    for (const slot of SLOTS) {
-      // un dessert ou un en-cas écrit à la main ne remplit pas la case
-      const existing = plan().filter(e => e.date === date && e.slot === slot.id && !(e.ext && e.ext.place === 'perso'));
-      if (existing.length) {
-        for (const e of existing) {
-          const r = recipe(state, e.recipeId);
-          if (r && r.type === 'repas') recent.push(mainFamily(state, r));
-        }
-        if (slot.id === 'dejeuner') pendingLeftover = null;
-        continue;
-      }
-      if (slot.id === 'dejeuner' && cantine.includes(dayIndex)) {
-        // le reste éventuel du dîner attend le prochain déjeuner à la maison
-        added.push({ id: newId(), date, slot: 'dejeuner', ext: { place: 'cantine', photos: [], items: [], estimate: PLACES.cantine.estimate } });
-        continue;
-      }
-      if (!slots.includes(slot.id)) continue;
-      if (slot.id === 'dejeuner' && pendingLeftover) {
-        added.push({ id: newId(), date, slot: 'dejeuner', recipeId: pendingLeftover.recipeId, portions: 0, table, leftoverOf: pendingLeftover.id });
-        recent.push(mainFamily(state, recipe(state, pendingLeftover.recipeId)));
-        pendingLeftover = null;
-        continue;
-      }
-      const r = pick(state, slot, used, recent, rng);
-      if (!r) continue;
-      used.add(r.id);
-      const isMeal = r.type === 'repas';
-      const servings = r.servings || 1;
-      let portions = Math.max(table, servings > 1 ? servings : table);
-      if (batch && slot.id === 'diner') portions = Math.max(portions, table * 2);
-      const e = { id: newId(), date, slot: slot.id, recipeId: r.id, portions, table };
-      added.push(e);
-      if (isMeal) recent.push(mainFamily(state, r));
-      if (slot.id === 'diner' && portions - table >= table) pendingLeftover = e;
-    }
-    if (target && added.length > before) {
-      const mine = added.slice(before);
-      const filled = new Set(mine.filter(e => !e.ext).map(e => e.slot));
-      let total = plan().filter(e => e.date === date).reduce((s, e) => s + entryNutrition(state, e).kcal, 0);
-      const sides = [
-        ['dejeuner', SIDE_FRUITS[dayIndex % SIDE_FRUITS.length]],
-        ['diner', SIDE_DAIRY[dayIndex % SIDE_DAIRY.length]],
-        ['dejeuner', 'pain-50'],
-        ['diner', 'pain-25'],
-        ['petitdej', SIDE_FRUITS[(dayIndex + 3) % SIDE_FRUITS.length]],
-      ];
-      for (const [sl, rid] of sides) {
-        if (total >= target - 150) break;
-        const r = recipe(state, rid);
-        if (!r || !filled.has(sl) || state.hidden.includes(rid)) continue;
-        const k = nutrition(state, r).kcal;
-        if (total + k > target + 100) continue;
-        added.push({ id: newId(), date, slot: sl, recipeId: rid, portions: table, table });
-        total += k;
-      }
-    }
-  });
-  return added;
+// Rappels pour un repas noté (d'après le texte).
+export function entryWarnings(e) {
+  const t = norm(e.text);
+  if (!t) return [];
+  return CHECK_RE.filter(c => (!c.slots || c.slots.includes(e.slot)) && c.rx.test(t)).map(c => c.msg);
 }
 
-function pick(state, slot, used, recent, rng) {
-  const pool = allRecipes(state).filter(r => slot.types.includes(r.type) && !state.hidden.includes(r.id));
-  if (!pool.length) return null;
-  const last = recent.slice(-1)[0], before = recent.slice(-2)[0];
-  const tiers = [
-    pool.filter(r => !used.has(r.id) && mainFamily(state, r) !== last && mainFamily(state, r) !== before),
-    pool.filter(r => !used.has(r.id) && mainFamily(state, r) !== last),
-    pool.filter(r => !used.has(r.id)),
-    pool,
-  ];
-  const cands = slot.types.includes('repas') ? tiers.find(t => t.length) : (tiers[2].length ? tiers[2] : pool);
-  const weights = cands.map(r => (state.favorites.includes(r.id) ? 3 : 1));
-  let x = rng() * weights.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < cands.length; i++) { x -= weights[i]; if (x < 0) return cands[i]; }
-  return cands[cands.length - 1];
-}
-
-let counter = 0;
-export function defaultId() {
-  counter = (counter + 1) % 1e6;
-  return Date.now().toString(36) + counter.toString(36) + Math.random().toString(36).slice(2, 6);
-}
-
-/* ---------------- Besoins en calories ---------------- */
-
-export const ACTIVITY = [
-  { id: 'repos', name: 'Pas de sport en ce moment', k: 1.2 },
-  { id: 'leger', name: 'Un peu active (marche)', k: 1.375 },
-  { id: 'modere', name: 'Sport 2 à 3 fois / semaine', k: 1.55 },
-  { id: 'sportive', name: 'Sport 4 fois / semaine ou +', k: 1.725 },
-];
-
-export const GOALS = [
-  { id: 'maintenir', name: 'Garder mon poids', delta: 0 },
-  { id: 'doucement', name: 'Perdre doucement (≈ 1 kg / mois)', delta: -300 },
-  { id: 'perdre', name: 'Perdre un peu plus (≈ 2 kg / mois)', delta: -500 },
-];
-
-// Formule de Mifflin-St Jeor. Plancher de sécurité : 1 200 kcal (femme) / 1 500 kcal (homme),
-// et jamais en dessous du métabolisme de base.
-export function estimateNeeds({ sex = 'f', age, height, weight, activity = 'repos', goal = 'maintenir' }) {
-  if (!(age > 0 && height > 0 && weight > 0)) return null;
-  const bmr = 10 * weight + 6.25 * height - 5 * age + (sex === 'h' ? 5 : -161);
-  const act = (ACTIVITY.find(a => a.id === activity) || ACTIVITY[0]).k;
-  const maintain = bmr * act;
-  const g = GOALS.find(x => x.id === goal) || GOALS[0];
-  const floor = Math.max(sex === 'h' ? 1500 : 1200, bmr);
-  const raw = maintain + g.delta;
-  const target = Math.round(Math.max(raw, floor) / 50) * 50;
-  return { bmr: Math.round(bmr), maintain: Math.round(maintain / 50) * 50, target, floored: raw < floor, protein: Math.round(weight * 1) };
-}
-
-/* ---------------- Estimation à partir d'un simple nom ---------------- */
-
-const compile = rules => rules.map(([src, ...rest]) => [new RegExp(`\\b(?:${src})\\b`), ...rest]);
-const DISH_RE = compile(DISH_RULES);
-const GUESS_RE = compile(INGREDIENT_GUESS);
-const capFirst = t => t.charAt(0).toUpperCase() + t.slice(1);
-const NUMBERS = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, demi: 0.5, demie: 0.5 };
-
-// « 2 », « 1,5 », « 1/2 », « deux », « demi » en début de texte.
-function leadingNumber(t) {
-  const m = t.match(/^(\d+(?:[.,]\d+)?|\d+\/\d+|½|un|une|deux|trois|quatre|cinq|six|demie?)\b\s*/);
-  if (!m) return { n: null, rest: t };
-  const w = m[1];
-  let n = NUMBERS[w];
-  if (n == null) n = w === '½' ? 0.5 : w.includes('/') ? Number(w.split('/')[0]) / Number(w.split('/')[1]) : Number(w.replace(',', '.'));
-  return { n: n > 0 ? n : null, rest: t.slice(m[0].length) };
-}
-
-// Découpe « colin à la crème, riz et haricots verts + yaourt » en plats.
-export const splitList = text => String(text || '').split(/[,;+\n]|\s(?:et|puis|avec)\s/i).map(x => x.trim()).filter(Boolean);
-
-// Estimation d'un plat d'après son nom (portion normale). Les plats corrigés par l'utilisatrice sont retenus.
-export function estimateDish(state, text) {
-  const label = capFirst(String(text).trim());
-  const key = norm(label);
-  const mine = (state.myDishes || {})[key];
-  if (mine) return { label, kcal: mine.kcal, p: mine.p || 0, emoji: mine.emoji || '🍽️', approx: false, learned: true };
-  let { n, rest } = leadingNumber(key);
-  let kcal = 0, p = 0, emoji = '', mains = 0;
-  for (const [re, k, prot, em] of DISH_RE) {
-    if (!re.test(rest)) continue;
-    kcal += k; p += prot;
-    if (em) { mains++; if (!emoji) emoji = em; }
-    rest = rest.replace(re, ' ');
+// Rappels pour une journée entière.
+export function dayWarnings(state, date) {
+  const entries = dayEntries(state, date);
+  const out = [];
+  const animal = entries.filter(e => MEAL_SLOTS.includes(e.slot) && has(ANIMAL_RE, norm(e.text)));
+  if (new Set(animal.map(e => e.slot)).size > 1) out.push('Protéine animale au déjeuner et au dîner : une seule fois par jour.');
+  const tofuToday = entries.some(e => has(TOFU_RE, norm(e.text)));
+  if (tofuToday && tofuRecently(state, date)) out.push('Tofu : plutôt une fois toutes les 2 à 3 semaines.');
+  for (const e of entries) {
+    if (!MEAL_SLOTS.includes(e.slot) || !norm(e.text) || (e.photos && e.photos.length)) continue;
+    if (!has(VEG_RE, norm(e.text))) out.push(`${slotName(e.slot)} : pense aux légumes (au moins autant que de féculents).`);
   }
-  if (/\bparts?\b/.test(key) && /\bpizzas?\b/.test(key)) { kcal -= 500; p -= 20; }   // une part, pas la pizza entière
-  const approx = mains === 0;
-  if (approx) { kcal += UNKNOWN_DISH.kcal; p += UNKNOWN_DISH.p; emoji = UNKNOWN_DISH.emoji; }
-  const mult = n || 1;
-  return { label, kcal: Math.round(kcal * mult), p: Math.round(p * mult), emoji, approx };
+  return out;
 }
 
-export const estimateMeal = (state, text) => splitList(text).map(t => estimateDish(state, t));
+/* ---------------- Eau ---------------- */
 
-// Taille de portion appliquée à une estimation.
-export const sized = (base, sizeId) => {
-  const k = (SIZES.find(x => x.id === sizeId) || SIZES[1]).k;
-  return { kcal: Math.round(base.kcal * k), p: Math.round((base.p || 0) * k) };
-};
+export const waterOf = (state, date) => state.water[date] || [];
+export const waterTotal = (state, date) => waterOf(state, date).reduce((s, w) => s + (w.ml || 0), 0);
+export const liters = ml => `${(Math.round(ml / 50) * 50 / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} L`;
 
-/* ---------------- Ingrédients écrits en toutes lettres ---------------- */
+/* ---------------- Traitements ---------------- */
 
-const STOP = new Set(['de', 'd', 'du', 'des', 'la', 'le', 'les', 'l', 'a', 'au', 'aux', 'en', 'et', 'un', 'une', 'avec']);
-const sing = w => (w.length > 3 ? w.replace(/(s|x)$/, '') : w);
-const tokens = t => norm(t).replace(/\(.*?\)/g, ' ').split(/[^a-z0-9]+/).filter(w => w && !STOP.has(w)).map(sing);
+export const isActive = (t, date) => t.start <= date && (!t.end || date <= t.end);
+export const activeTreatments = (state, date) => state.treatments.filter(t => isActive(t, date));
+export const tookOn = (state, t, date) => !!((state.intakes[t.id] || {})[date]);
 
-// Meilleur ingrédient du catalogue pour un nom écrit librement (ou null).
-export function matchIngredient(state, phrase) {
-  const words = new Set(tokens(phrase));
-  if (!words.size) return null;
-  let best = null, bestScore = 0;
-  for (const ing of allIngredients(state)) {
-    for (const name of [ing.name, ing.pl].filter(Boolean)) {
-      const key = tokens(name);
-      if (!key.length || !key.every(w => words.has(w))) continue;
-      const score = key.length * 10 - Math.abs(words.size - key.length);
-      if (score > bestScore) { best = ing; bestScore = score; }
-    }
+// Jours pris / jours prévus, de la date de début jusqu'à `until` (inclus, borné à la date de fin).
+export function adherence(state, t, until) {
+  const end = t.end && t.end < until ? t.end : until;
+  if (end < t.start) return { taken: 0, days: 0, missed: [] };
+  const missed = [];
+  let taken = 0, days = 0;
+  for (let d = t.start; d <= end; d = addDays(d, 1)) {
+    days++;
+    if (tookOn(state, t, d)) taken++; else missed.push(d);
   }
-  return best;
+  return { taken, days, missed };
 }
 
-// Groupe et valeurs moyennes pour un ingrédient inconnu, d'après son nom.
-export function guessIngredient(name) {
-  const t = norm(name);
-  for (const [re, group, aisle, kcal, p, c, f, fam] of GUESS_RE) {
-    if (re.test(t)) return { group, aisle, kcal, p, c, f, ...(fam ? { fam } : {}) };
+/* ---------------- Compte rendu ---------------- */
+
+// Jours du compte rendu, découpés en pages de 7 jours.
+export function reportPages(state, from, to) {
+  const days = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    days.push({
+      date: d,
+      slots: Object.fromEntries(SLOTS.map(s => [s.id, dayEntries(state, d).filter(e => e.slot === s.id)])),
+      water: waterTotal(state, d),
+      treatments: state.treatments.filter(t => isActive(t, d)).map(t => ({ name: t.name, taken: tookOn(state, t, d), time: (state.intakes[t.id] || {})[d] })),
+      warnings: [...dayEntries(state, d).flatMap(entryWarnings), ...dayWarnings(state, d)],
+    });
   }
-  return { ...UNKNOWN_INGREDIENT };
+  const pages = [];
+  for (let i = 0; i < days.length; i += 7) pages.push(days.slice(i, i + 7));
+  return pages;
 }
 
-const UNIT_WORDS = [
-  [/^(kg|kilos?)\b/, 'g', 1000], [/^(g|gr|grammes?)\b/, 'g', 1], [/^(ml)\b/, 'g', 1], [/^(cl)\b/, 'g', 10], [/^(l|litres?)\b/, 'g', 1000],
-  [/^(c\.? ?a\.? ?s\.?|cas|cuill?eres? a soupe|cuill?eres?)\b/, 'cas', 1], [/^(c\.? ?a\.? ?c\.?|cac|cuill?eres? a cafe)\b/, 'cac', 1],
-  [/^(tranches?)\b/, 'tranche', 1], [/^(poignees?)\b/, 'g', 40], [/^(bottes?|bouquets?)\b/, 'botte', 1], [/^(pincees?)\b/, 'pincee', 1],
-];
-
-// Quantité dans l'unité de l'ingrédient, à partir de « 200 g », « 2 », « 1 c. à s. » ou rien.
-export function quantityFor(ing, n, unit) {
-  const w = ing.w || 1;
-  const toUnit = grams => (ing.unit === 'g' || ing.unit === 'ml' ? grams : grams / w);
-  if (unit === 'g') return toUnit(n);
-  if (unit && unit !== 'g') {
-    if (ing.unit === unit) return n;
-    const grams = { cas: 15, cac: 5, tranche: 30, botte: 30, pincee: 0.5 }[unit] * n;
-    return toUnit(grams);
-  }
-  if (n != null) return ['g', 'ml'].includes(ing.unit) ? n * 50 : n;
-  if (ing.unit === 'pc') return ing.fam === 'oeufs' ? 2 : 1;
-  if (ing.unit === 'botte') return 0.25;
-  if (ing.unit !== 'g' && ing.unit !== 'ml') return 1;
-  if (ing.group === 'feculent') return ing.cooked ? 60 : ing.aisle === 'legumes' ? 200 : 50;
-  if (ing.aisle === 'epices') return 2;
-  return ing.group === 'legume' && ing.kcal < 20 ? 60 : DEFAULT_GRAMS[ing.group] || 50;
-}
-
-// « laitue, 2 tomates, 100 g de feta, vinaigrette » → lignes { ing | guess, qty }.
-// Un ingrédient inconnu est décrit par `guess` (à créer) avec des valeurs moyennes.
-export function parseIngredients(state, text) {
-  return splitList(text).map(raw => {
-    let t = norm(raw);
-    const lead = leadingNumber(t);
-    t = lead.rest;
-    let unit = null, mult = 1;
-    for (const [re, u, k] of UNIT_WORDS) {
-      const m = t.match(re);
-      if (m) { unit = u; mult = k; t = t.slice(m[0].length).trim(); break; }
-    }
-    t = t.replace(/^(de |d'|d’|du |des )/, '').trim();
-    const n = lead.n != null ? lead.n * mult : unit ? mult : null;
-    const ing = matchIngredient(state, t);
-    if (ing) return { raw, ing, qty: quantityFor(ing, n, unit) };
-    const cleaned = String(raw).trim().replace(/^[\d.,/½]+\s*/, '').replace(/^(kg|g|gr|grammes?|ml|cl|l)\s+(de |d')?/i, '').trim();
-    const guess = { name: capFirst(cleaned || raw.trim()), unit: 'g', w: 1, ...guessIngredient(t || raw) };
-    return { raw, guess, qty: quantityFor(guess, n, unit) };
-  });
+// Dates proposées par défaut : les 7 jours avant le rendez-vous (ou les 7 derniers jours).
+export function defaultReportRange(state, today) {
+  const rdv = state.settings.rdv;
+  if (rdv) return { from: addDays(rdv, -7), to: addDays(rdv, -1) };
+  return { from: addDays(today, -6), to: today };
 }
